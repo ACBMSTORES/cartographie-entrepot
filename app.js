@@ -135,7 +135,7 @@
     const rackOffset = Math.min(aislePitch * 0.22, 1.5);
     subs.forEach((sub, idx) => {
       alleeY.set(letter + sub, {
-        x: cell.rotated ? cell.x : cell.x + cell.width - (idx + 0.5) * aislePitch, // A on the plan's left
+        x: cell.rotated ? cell.x : cell.x + (idx + 0.5) * aislePitch, // A on the plan's right, then leftward
         z: cell.rotated ? cell.z + (idx + 0.5) * aislePitch : cell.z,
         slotPitch: length / slots,
         rackOffset,
