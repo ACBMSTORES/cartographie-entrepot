@@ -749,9 +749,6 @@
       '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + "</b></div>" +
       '<div class="det-row">Taux d\'occupation stockage</div>' +
       '<div class="det-rate">' + rate + "</div>" +
-      '<div class="det-row">Vides: ' + c.E.toLocaleString("fr-FR") + "</div>" +
-      '<div class="det-row">Pleins: ' + c.F.toLocaleString("fr-FR") + " &middot; Partiels: " + c.P.toLocaleString("fr-FR") + "</div>" +
-      '<div class="det-row">(Pleins + partiels) / total, emplacements actifs</div>' +
       '<div class="det-row">Picking vides</div>' +
       '<div class="det-rate">' + c.emptyPick.toLocaleString("fr-FR") + "</div></div>"
     );
