@@ -48,10 +48,11 @@
   #panel.collapsed ~ #toggle-panel, #toggle-panel.show { display: block; }
 
   #details {
-    position: absolute; bottom: 12px; left: 12px; width: 300px; background: var(--panel-bg);
+    position: absolute; bottom: 12px; left: 324px; width: 300px; background: var(--panel-bg);
     border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 12.5px;
     display: none; z-index: 10; backdrop-filter: blur(6px);
   }
+  #panel.collapsed ~ #details { left: 12px; }
   .det-row { margin: 2px 0; }
 
   #reset-view { position: absolute; top: 12px; right: 12px; z-index: 10; }

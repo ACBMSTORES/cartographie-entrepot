@@ -161,7 +161,7 @@
   // R45 alone spans 24 parallel lanes, R45X..R45A). Numbers 56-70 sit at
   // cellule J's near/entrance edge and 45-54 at I's (that's the only range
   // the plan documents; 56 is skipped there on purpose). Everything else
-  // (1-44 at E, 71-98 at K/M, 190-198 sandwiched in F/G) comes from the
+  // (1-44 along E-H, 71-98 at K/M, 190-198 sandwiched in F/G) comes from the
   // operator directly, not the plan. A handful of codes (BJ-ED.., BJ-T01..,
   // ANOM/AUDIT) don't fit the number+letter pattern at all and are left
   // unpositioned.
@@ -169,7 +169,7 @@
   const TRAVEE_LANE_WIDTH = 1.3; // one lane per lettered pallet queue, side by side
   const TRAVEE_LANE_DEPTH = 13; // lane length, long enough to queue ~11 pallets
   const TRAVEE_LANE_HEIGHT = 0.2; // flat ground marking, not a shelved pallet — matches the 0.2 floor applied to every box's height below
-  const TRAVEE_GAP = 2; // clearance between a cellule's edge and the lane row
+  const TRAVEE_GAP = 5; // clearance between a cellule's edge and the lane row, leaves room for the aisle names
   const TRAVEE_SPECIAL_INSET = 1; // how far inside the cellule's edge the 190-198 strip sits
 
   function range(a, b) { // inclusive
@@ -188,7 +188,7 @@
   const presentOnly = (nums) => nums.filter((n) => lettersByNumber.has(n));
   const jNums = presentOnly(range(56, 70)); // 70 on the plan's left, 56 on its right, at J's near edge
   const iNums = presentOnly(range(45, 54)); // 54 on the plan's left, 45 on its right, at I's near edge
-  const eNums = presentOnly(range(1, 44)); // all at cellule E — confirmed by operator, not the plan
+  const eNums = presentOnly(range(1, 44)); // spread over E,F,G,H (1 on the plan's right) — confirmed by operator
   const secondNums = presentOnly(range(71, 98).reverse()); // 98 down to 71, decreasing from M to K, at their near edge — confirmed by operator
   const specialNums = presentOnly(range(190, 198)); // sandwiched in F,G — confirmed by operator
 
@@ -219,7 +219,9 @@
   }
   placeTraveeGroup(jNums, ["J"], "near");
   placeTraveeGroup(iNums, ["I"], "near");
-  placeTraveeGroup(eNums, ["E"], "far");
+  const efgh = ["E", "F", "G", "H"];
+  placeTraveeGroup(eNums, efgh, "far", "asc",
+    Object.fromEntries(efgh.map((c) => [c, [cellOrigin.get(c).x, cellOrigin.get(c).width]])));
   // M->K runs in decreasing number order, and the letters within each number
   // follow the same direction (BJ-R76D comes before BJ-R76A going M to K).
   // M's lanes must stay clear of N, which sits below M's right-hand part.
@@ -495,12 +497,18 @@
     labelGroup.add(sprite);
   });
 
-  // smaller aisle code, floating above the near end of each aisle
+  // smaller aisle code, painted on the floor just before each aisle's first slot
   alleeY.forEach((aisle, code) => {
-    const sprite = makeTextSprite(code, { fontPx: 90, color: "#ffe066", worldHeight: 1.5 });
-    sprite.position.set(aisle.rotated ? aisle.x - 0.5 : aisle.x, maxShelfTop + 1.2, aisle.rotated ? aisle.z : aisle.z - 0.5);
-    sprite.renderOrder = 1;
-    labelGroup.add(sprite);
+    const text = makeTextSprite(code, { fontPx: 90, color: "#ffe066", worldHeight: 3 });
+    const map = text.material.map;
+    map.anisotropy = renderer.capabilities.getMaxAnisotropy(); // stays sharp at a grazing angle
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(text.scale.x, text.scale.y),
+      new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false })
+    );
+    label.rotation.set(-Math.PI / 2, 0, Math.PI); // flat, readable from the default view
+    label.position.set(aisle.rotated ? aisle.x - 3 : aisle.x, 0.05, aisle.rotated ? aisle.z : aisle.z - 1.8);
+    labelGroup.add(label);
   });
 
   document.getElementById("f-labels").addEventListener("change", (e) => {
@@ -794,8 +802,10 @@
       const cx = origin.x + origin.width / 2;
       const cz = origin.z + origin.depth / 2;
       const dist = Math.max(origin.width, origin.depth) * 1.1 + 15;
-      controls.target.set(cx, 0, cz);
-      camera.position.set(cx, dist * 0.65, cz - dist * 0.5);
+      // aim a little toward the near end so the aisle names on the floor stay in frame
+      const aimZ = cz - origin.depth * 0.15;
+      controls.target.set(cx, 0, aimZ);
+      camera.position.set(cx, dist * 0.8, aimZ - dist * 0.55);
       marker.visible = false;
       clearSelection();
       document.getElementById("details").style.display = "none";
