@@ -244,7 +244,7 @@
     if (lane.edge === "near") z = origin.z - TRAVEE_GAP - TRAVEE_LANE_DEPTH / 2;
     else if (lane.edge === "sandwich") z = origin.z + origin.depth - TRAVEE_SPECIAL_INSET - TRAVEE_LANE_DEPTH / 2;
     else z = origin.z + origin.depth + TRAVEE_GAP + TRAVEE_LANE_DEPTH / 2;
-    traveeXZ.set(emplacements[i], { x: lane.x, z, width: lane.width });
+    traveeXZ.set(emplacements[i], { x: lane.x, z, width: lane.width, cell: lane.letter });
   }
 
   // ---------- 3. COMPUTE PER-INSTANCE TRANSFORMS + COLORS ----------
@@ -737,14 +737,48 @@
     }
   }
 
-  // second window next to the details; none for dock lanes / unplaced rows
+  // per cellule, the dock lanes facing it: total and free, reception
+  // (area ..-TRAVREC) and expedition (area ..-TRAVEXP) counted separately
+  const dockStats = new Map();
+  for (let i = 0; i < N; i++) {
+    const trv = traveeXZ.get(emplacements[i]);
+    if (!trv || !actifArr[i]) continue;
+    const kind = areaArr[i].endsWith("-TRAVREC") ? "rec" : areaArr[i].endsWith("-TRAVEXP") ? "exp" : null;
+    if (!kind) continue;
+    if (!dockStats.has(trv.cell)) dockStats.set(trv.cell, { rec: { total: 0, free: 0 }, exp: { total: 0, free: 0 } });
+    const counts = dockStats.get(trv.cell)[kind];
+    counts.total++;
+    if (statutTraveeArr[i] === "Libre") counts.free++;
+  }
+
+  const percent = (used, total) =>
+    total ? ((used / total) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %" : "-";
+
+  function dockCard(letter) {
+    const stats = dockStats.get(letter);
+    if (!stats) return "";
+    // one column each, so the window stays as short as the storage one
+    const column = (label, c) =>
+      "<div><div class=\"det-row\"><b>" + label + "</b></div>" +
+      '<div class="det-row">Taux d\'occupation</div>' +
+      '<div class="det-rate">' + percent(c.total - c.free, c.total) + "</div>" +
+      '<div class="det-row">Travées libres</div>' +
+      '<div class="det-rate">' + (c.total ? c.free.toLocaleString("fr-FR") : "-") + "</div></div>";
+    return (
+      '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + " &middot; Travées</b></div>" +
+      '<div class="det-cols">' + column("Réception", stats.rec) + column("Expédition", stats.exp) + "</div></div>"
+    );
+  }
+
+  // second window next to the details; none for unplaced rows
   function cellCard(i) {
+    const trv = traveeXZ.get(emplacements[i]);
+    if (trv) return dockCard(trv.cell);
     if (!alleeY.has(alleeArr[i])) return "";
     const letter = alleeArr[i][0];
     const c = cellStats.get(letter) || emptyStats();
     const used = c.F + c.P;
-    const total = used + c.E;
-    const rate = total ? ((used / total) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %" : "-";
+    const rate = percent(used, used + c.E);
     return (
       '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + "</b></div>" +
       '<div class="det-row">Taux d\'occupation stockage</div>' +
