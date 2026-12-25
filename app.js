@@ -170,6 +170,7 @@
   const TRAVEE_LANE_DEPTH = 13; // lane length, long enough to queue ~11 pallets
   const TRAVEE_LANE_HEIGHT = 0.2; // flat ground marking, not a shelved pallet — matches the 0.2 floor applied to every box's height below
   const TRAVEE_GAP = 5; // clearance between a cellule's edge and the lane row, leaves room for the aisle names
+  const TRAVEE_BLOCK_GAP = 0.5; // meters between two blocks of lanes
   const TRAVEE_SPECIAL_INSET = 1; // how far inside the cellule's edge the 190-198 strip sits
 
   function range(a, b) { // inclusive
@@ -192,8 +193,9 @@
   const secondNums = presentOnly(range(71, 98).reverse()); // 98 down to 71, decreasing from M to K, at their near edge — confirmed by operator
   const specialNums = presentOnly(range(190, 198)); // sandwiched in F,G — confirmed by operator
 
-  // numbers -> cellule; lanes sit side by side with no gap, including between
-  // one number and the next, laid out toward +x (right to left on the plan).
+  // numbers -> cellule; lanes are laid out toward +x (right to left on the
+  // plan) in blocks of up to 3 touching lanes (A-C, D-F, ... of one number),
+  // with the real 50 cm gap between two blocks.
   // edge: 'near' (bottom of the cellule on the plan), 'far' (its top), or
   // 'sandwich' (just inside the top edge, beyond the picking racks).
   const traveeLane = new Map(); // "number|letter" -> {x, width, letter (cellule), edge}
@@ -204,16 +206,21 @@
       const group = numbers.slice(gi * perGroup, (gi + 1) * perGroup);
       if (!cell || !group.length) return;
       const span = spans && spans[celluleLetter]; // [start, length] the lanes must fit in
-      const count = group.reduce((n, num) => n + lettersByNumber.get(num).size, 0);
-      const width = span ? Math.min(TRAVEE_LANE_WIDTH, span[1] / count) : TRAVEE_LANE_WIDTH;
-      let cursor = span ? span[0] : cell.x;
+      const lanes = []; // {num, letter, block}
       group.forEach((num) => {
         const laneLetters = Array.from(lettersByNumber.get(num)).sort();
         if (letterOrder === "desc") laneLetters.reverse();
         laneLetters.forEach((letter) => {
-          traveeLane.set(num + "|" + letter, { x: cursor + width / 2, width, letter: celluleLetter, edge });
-          cursor += width;
+          lanes.push({ num, letter, block: num + "/" + Math.floor((letter.charCodeAt(0) - 65) / 3) });
         });
+      });
+      const gaps = new Set(lanes.map((l) => l.block)).size - 1;
+      const width = span ? Math.min(TRAVEE_LANE_WIDTH, (span[1] - gaps * TRAVEE_BLOCK_GAP) / lanes.length) : TRAVEE_LANE_WIDTH;
+      let cursor = span ? span[0] : cell.x;
+      lanes.forEach((l, k) => {
+        if (k && l.block !== lanes[k - 1].block) cursor += TRAVEE_BLOCK_GAP;
+        traveeLane.set(l.num + "|" + l.letter, { x: cursor + width / 2, width, letter: celluleLetter, edge });
+        cursor += width;
       });
     });
   }
@@ -303,8 +310,9 @@
     const across = Math.max(0.3, wArr[i] / 100);
     let deep = Math.max(0.3, lArr[i] / 100);
     if (aisle) deep = Math.min(deep, aisle.slotPitch * 0.9); // never overlap the next slot
-    dimX[i] = trv ? wArr[i] / 100 * 0.9 : aisle && aisle.rotated ? deep : across;
-    dimY[i] = Math.max(0.2, hArr[i] / 100);
+    dimX[i] = trv ? wArr[i] / 100 * 0.96 : aisle && aisle.rotated ? deep : across;
+    // BJ-E and BJ-R share a lane: the occupied one is drawn a bit taller so it shows
+    dimY[i] = Math.max(0.2, hArr[i] / 100) + (trv && statutTraveeArr[i] !== "Libre" ? 0.04 : 0);
     dimZ[i] = trv ? lArr[i] / 100 * 0.95 : aisle && aisle.rotated ? across : deep;
 
     const c = statutTraveeArr[i]
@@ -421,7 +429,14 @@
   const HIGHLIGHT_COLOR = [1, 1, 1]; // pure white — the only hue-free option, so it can't drift toward looking like any statut color under shading, and gives max contrast against the dark scene
   let selected = null; // { i, mesh, k, r, g, b } — original color kept for revert
 
+  // a selected dock lane gets a white block on top: recoloring the instance
+  // alone is invisible when the other code of the same lane is drawn over it
+  const laneHighlight = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  laneHighlight.visible = false;
+  scene.add(laneHighlight);
+
   function clearSelection() {
+    laneHighlight.visible = false;
     if (!selected) return;
     selected.mesh.instanceColor.setXYZ(selected.k, selected.r, selected.g, selected.b);
     selected.mesh.instanceColor.needsUpdate = true;
@@ -436,6 +451,11 @@
     loc.mesh.instanceColor.setXYZ(loc.k, HIGHLIGHT_COLOR[0], HIGHLIGHT_COLOR[1], HIGHLIGHT_COLOR[2]);
     loc.mesh.instanceColor.needsUpdate = true;
     selected = { i, mesh: loc.mesh, k: loc.k, r, g, b };
+    if (traveeXZ.has(emplacements[i])) {
+      laneHighlight.position.set(posX[i], 0, posZ[i]);
+      laneHighlight.scale.set(dimX[i], 0.6, dimZ[i]);
+      laneHighlight.visible = true;
+    }
   }
 
   // ---------- 5b. LABELS (cellule letters + aisle names) ----------
@@ -824,7 +844,7 @@
     const target = new THREE.Vector3(posX[i], posY[i], posZ[i]);
     controls.target.copy(target);
     const dir = new THREE.Vector3().subVectors(camera.position, controls.target).normalize();
-    camera.position.copy(target.clone().add(dir.multiplyScalar(10)));
+    camera.position.copy(target.clone().add(dir.multiplyScalar(traveeXZ.has(code) ? 35 : 10)));
     camera.position.y = Math.max(camera.position.y, target.y + 4);
     showDetails(i);
   }
