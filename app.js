@@ -737,16 +737,18 @@
     }
   }
 
-  // per cellule, the dock lanes facing it: total and free, reception
-  // (area ..-TRAVREC) and expedition (area ..-TRAVEXP) counted separately
+  // per group of cellules, the dock lanes facing them: total and free,
+  // reception (area ..-TRAVREC) and expedition (area ..-TRAVEXP) separately
+  const DOCK_GROUP = { E: "E à H", F: "E à H", G: "E à H", H: "E à H", I: "I et J", J: "I et J", K: "K et M", M: "K et M" };
   const dockStats = new Map();
   for (let i = 0; i < N; i++) {
     const trv = traveeXZ.get(emplacements[i]);
     if (!trv || !actifArr[i]) continue;
     const kind = areaArr[i].endsWith("-TRAVREC") ? "rec" : areaArr[i].endsWith("-TRAVEXP") ? "exp" : null;
     if (!kind) continue;
-    if (!dockStats.has(trv.cell)) dockStats.set(trv.cell, { rec: { total: 0, free: 0 }, exp: { total: 0, free: 0 } });
-    const counts = dockStats.get(trv.cell)[kind];
+    const group = DOCK_GROUP[trv.cell];
+    if (!dockStats.has(group)) dockStats.set(group, { rec: { total: 0, free: 0 }, exp: { total: 0, free: 0 } });
+    const counts = dockStats.get(group)[kind];
     counts.total++;
     if (statutTraveeArr[i] === "Libre") counts.free++;
   }
@@ -754,8 +756,8 @@
   const percent = (used, total) =>
     total ? ((used / total) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %" : "-";
 
-  function dockCard(letter) {
-    const stats = dockStats.get(letter);
+  function dockCard(group) {
+    const stats = dockStats.get(group);
     if (!stats) return "";
     // one column each, so the window stays as short as the storage one
     const column = (label, c) =>
@@ -765,7 +767,7 @@
       '<div class="det-row">Travées libres</div>' +
       '<div class="det-rate">' + (c.total ? c.free.toLocaleString("fr-FR") : "-") + "</div></div>";
     return (
-      '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + " &middot; Travées</b></div>" +
+      '<div class="det-card"><div class="det-row"><b>Cellules ' + group + " &middot; Travées</b></div>" +
       '<div class="det-cols">' + column("Réception", stats.rec) + column("Expédition", stats.exp) + "</div></div>"
     );
   }
@@ -773,7 +775,7 @@
   // second window next to the details; none for unplaced rows
   function cellCard(i) {
     const trv = traveeXZ.get(emplacements[i]);
-    if (trv) return dockCard(trv.cell);
+    if (trv) return dockCard(DOCK_GROUP[trv.cell]);
     if (!alleeY.has(alleeArr[i])) return "";
     const letter = alleeArr[i][0];
     const c = cellStats.get(letter) || emptyStats();
