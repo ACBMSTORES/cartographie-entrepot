@@ -48,10 +48,14 @@
   #panel.collapsed ~ #toggle-panel, #toggle-panel.show { display: block; }
 
   #details {
-    position: absolute; bottom: 12px; left: 324px; width: 300px; background: var(--panel-bg);
-    border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; font-size: 12.5px;
-    display: none; z-index: 10; backdrop-filter: blur(6px);
+    position: absolute; bottom: 12px; left: 324px; display: none; z-index: 10;
+    gap: 12px; align-items: flex-end;
   }
+  .det-card {
+    width: 300px; background: var(--panel-bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px 14px; font-size: 12.5px; backdrop-filter: blur(6px);
+  }
+  .det-rate { font-size: 24px; font-weight: 700; color: var(--accent); margin: 4px 0; }
   #panel.collapsed ~ #details { left: 12px; }
   .det-row { margin: 2px 0; }
 

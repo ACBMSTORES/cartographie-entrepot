@@ -720,9 +720,39 @@
   marker.visible = false;
   scene.add(marker);
 
+  // per cellule: empty / full / partial counts over its active locations
+  // (inactive ones can't be used), independent of the panel's filters
+  const cellStats = new Map();
+  for (let i = 0; i < N; i++) {
+    if (!actifArr[i] || !alleeY.has(alleeArr[i])) continue;
+    const letter = alleeArr[i][0];
+    if (!cellStats.has(letter)) cellStats.set(letter, { E: 0, F: 0, P: 0 });
+    const counts = cellStats.get(letter);
+    if (counts.hasOwnProperty(statutArr[i])) counts[statutArr[i]]++;
+  }
+
+  // second window next to the details; none for dock lanes / unplaced rows
+  function cellCard(i) {
+    if (!alleeY.has(alleeArr[i])) return "";
+    const letter = alleeArr[i][0];
+    const c = cellStats.get(letter) || { E: 0, F: 0, P: 0 };
+    const used = c.F + c.P;
+    const total = used + c.E;
+    const rate = total ? ((used / total) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %" : "-";
+    return (
+      '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + "</b></div>" +
+      '<div class="det-row">Taux d\'occupation</div>' +
+      '<div class="det-rate">' + rate + "</div>" +
+      '<div class="det-row">Vides: ' + c.E.toLocaleString("fr-FR") + "</div>" +
+      '<div class="det-row">Pleins: ' + c.F.toLocaleString("fr-FR") + " &middot; Partiels: " + c.P.toLocaleString("fr-FR") + "</div>" +
+      '<div class="det-row">(Pleins + partiels) / total, emplacements actifs</div></div>'
+    );
+  }
+
   function showDetails(i) {
     const panel = document.getElementById("details");
     panel.innerHTML =
+      '<div class="det-card">' +
       '<div class="det-row"><b>' + emplacements[i] + "</b></div>" +
       '<div class="det-row">Allée: ' + (alleeArr[i] || "-") + " &middot; Position: " + positionArr[i] + " &middot; Niveau: " + niveauArr[i] + "</div>" +
       '<div class="det-row">Zone: ' + areaArr[i] + " &middot; Type: " + stypeArr[i] + "</div>" +
@@ -731,8 +761,9 @@
         : '<div class="det-row">Statut: ' + statutLabel(statutArr[i]) + "</div>") +
       '<div class="det-row">Etat: ' + (actifArr[i] ? "Actif" : "Inactif") + "</div>" +
       '<div class="det-row">Dimensions (LxlxH cm): ' + lArr[i] + " x " + wArr[i] + " x " + hArr[i] + "</div>" +
-      '<div class="det-row">Poids max: ' + poidsArr[i] + " kg</div>";
-    panel.style.display = "block";
+      '<div class="det-row">Poids max: ' + poidsArr[i] + " kg</div></div>" +
+      cellCard(i);
+    panel.style.display = "flex";
   }
 
   function statutLabel(s) {
