@@ -77,124 +77,43 @@
   });
 
   const GAP = 0.5; // requested clearance between two neighbouring emplacements, in meters
-  const AISLE_PITCH = 1.2 + GAP; // meters between two adjacent aisles (based on typical 'largeur' 120cm + gap)
-  const SLOT_PITCH = 0.8 + GAP; // meters between two consecutive slots along an aisle (based on typical 'longueur' 80cm + gap)
-  const COL_GAP = 6; // cross-aisle gap between columns of cellules within the same depot
-  const DEPOT_GAP = 100; // 10000cm gap before the N/K/M/L block, which sits in a separate depot building
+  const SLOT_PITCH = 0.8 + GAP;
 
-  let maxPosition = 1, maxHauteur = 1;
-  for (let i = 0; i < N; i++) {
-    if (positionArr[i] > maxPosition) maxPosition = positionArr[i];
-    if (hArr[i] > maxHauteur) maxHauteur = hArr[i];
-  }
-  const LEVEL_HEIGHT = maxHauteur / 100 + GAP; // meters per shelf level (base-to-base), sized off the tallest box so no level ever overlaps the one above
-  const CELL_DEPTH = maxPosition * SLOT_PITCH; // real depth of one A-H cellule, slot pitch included
-  const ROW_GAP = CELL_DEPTH * 0.12; // cross-aisle gap between the front/back rows, scaled to stay visible at this depth
+  let maxHauteur = 1;
+  for (let i = 0; i < N; i++) if (hArr[i] > maxHauteur) maxHauteur = hArr[i];
+  const LEVEL_HEIGHT = maxHauteur / 100 + GAP; // meters per shelf level, sized off the tallest box so levels never overlap
 
-  // reference plan, left to right: 4 columns hold a pair of cellules each
-  // (top/bottom), then 2 tall cellules spanning the full depth of both rows,
-  // then a second 4-column block (2 columns of pairs) — as in the reference
-  // diagram. Each entry is either {top, bottom} (two normal-depth cellules
-  // stacked front/back) or {tall} (one cellule spanning both rows).
   const subsOf = (letter) => Array.from(blocks.get(letter) || []).sort();
-  const rowZ = [0, CELL_DEPTH + ROW_GAP];
-  const totalDepth = CELL_DEPTH * 2 + ROW_GAP;
-
-  // real max "position" reached by a given cellule's own aisles — used for
-  // the N/K/M/L block below, whose cellules are far from uniform in size
-  // (e.g. N only has 4 short aisles, M has 15 much longer ones) and must be
-  // drawn at their true relative proportions rather than a shared size.
   const maxPositionOf = (letter) => {
     let m = 1;
-    for (let i = 0; i < N; i++) {
-      if (alleeArr[i][0] === letter && positionArr[i] > m) m = positionArr[i];
-    }
+    for (let i = 0; i < N; i++) if (alleeArr[i][0] === letter && positionArr[i] > m) m = positionArr[i];
     return m;
   };
 
-  // The N/K/M/L block sits in a separate depot, so its front row is anchored
-  // so that N's very first emplacement (position 1) lands exactly level with
-  // J's very last emplacement (J is a tall cellule, its max position reaches
-  // z = totalDepth) — rather than restarting at z = 0 like the main block.
-  const DEPOT2_FRONT_Z = totalDepth - SLOT_PITCH;
-  // Per the operator's reference diagram, the second depot isn't two
-  // top/bottom pairs (N/M, K/L) — it's N alone (no cellule below it), M as
-  // its own tall column spanning the combined height of K+L, then K/L as a
-  // normal pair. M's depth is derived from K+L so it lines up with both.
-  const M_DEPTH = maxPositionOf("K") * SLOT_PITCH + ROW_GAP + maxPositionOf("L") * SLOT_PITCH;
+  // Each cellule's footprint is taken from the site plan ("Plan du site —
+  // repérage des zones"), as [left, top, right, bottom] pixels on that image.
+  // World axes: z grows toward the top of the plan and x grows toward its
+  // LEFT, so a camera looking toward +z shows the plan the right way round.
+  const SITE_SCALE = 1.1; // meters per plan pixel (puts N/M about 100 m from J)
+  const SITE_PLAN = {
+    L: [70, 128, 182, 176], K: [70, 176, 182, 242], M: [182, 128, 272, 232], N: [236, 234, 300, 268],
+    J: [387, 125, 480, 282], I: [480, 125, 572, 282],
+    H: [574, 149, 662, 234], G: [662, 149, 753, 234], F: [753, 149, 842, 234], E: [842, 149, 933, 234],
+    D: [574, 234, 662, 320], C: [662, 234, 753, 320], B: [753, 234, 842, 320], A: [842, 234, 933, 320],
+  };
+  const CELL_MARGIN = 2; // keeps neighbouring cellules visually distinct
+  const FAR_RESERVE = { F: 16, G: 16 }; // room for the 190-198 lanes inside F and G
 
-  const COLUMNS = [
-    { top: "A", bottom: "E" },
-    { top: "B", bottom: "F" },
-    { top: "C", bottom: "G" },
-    { top: "D", bottom: "H" },
-    { tall: "I" },
-    { tall: "J" },
-    { top: "N", gapBefore: DEPOT_GAP, frontZ: DEPOT2_FRONT_Z, ownDepth: true, rotated: true },
-    { tall: "M", gapBefore: 0, frontZ: DEPOT2_FRONT_Z, depth: M_DEPTH },
-    { top: "K", bottom: "L", gapBefore: 0, frontZ: DEPOT2_FRONT_Z, ownDepth: true },
-  ];
-
-  // zPitch = meters advanced per unit of the raw "position" field. Normal
-  // cellules use the real slot pitch (so consecutive emplacements keep
-  // exactly GAP meters of clearance); tall cellules are stretched so they
-  // visually span the full depth of both rows, without ever overlapping.
-  const cellOrigin = new Map(); // cellule letter -> {x, z, depth, zPitch}
-  let cursorX = 0;
-  COLUMNS.forEach((col, idx) => {
-    if (idx > 0) cursorX += col.gapBefore != null ? col.gapBefore : COL_GAP;
-    if (col.tall) {
-      const width = Math.max(subsOf(col.tall).length, 1) * AISLE_PITCH;
-      // I and J (no frontZ/depth override) extend one row-depth past A-D's
-      // front edge, per the reference plan — their back still lines up with
-      // E-H's back. M (which does pass frontZ/depth) has no such overhang.
-      const overhang = col.frontZ == null && col.depth == null ? CELL_DEPTH : 0;
-      const z = col.frontZ != null ? col.frontZ : -overhang;
-      const depth = col.depth != null ? col.depth : totalDepth + overhang;
-      const ownMax = col.depth != null ? maxPositionOf(col.tall) : maxPosition;
-      cellOrigin.set(col.tall, { x: cursorX, z, depth, zPitch: depth / ownMax });
-      cursorX += width;
-    } else if (col.ownDepth) {
-      const frontZ = col.frontZ != null ? col.frontZ : 0;
-      if (col.rotated) {
-        // N's aisles run perpendicular to every other cellule's: what's
-        // normally the X spread (aisle count) runs along Z here, and what's
-        // normally the Z depth (position count) runs along X instead.
-        const subCount = Math.max(subsOf(col.top).length, 1);
-        const posSpan = maxPositionOf(col.top) * SLOT_PITCH;
-        cellOrigin.set(col.top, { x: cursorX, z: frontZ, depth: subCount * AISLE_PITCH, zPitch: 0, posPitch: SLOT_PITCH, rotated: true });
-        cursorX += posSpan;
-      } else {
-        // each cellule keeps its own true width and depth; the bottom one
-        // (if any — a column can be top-only, like N) starts right after
-        // the top one's own depth ends.
-        const topDepth = maxPositionOf(col.top) * SLOT_PITCH;
-        const topWidth = Math.max(subsOf(col.top).length, 1) * AISLE_PITCH;
-        cellOrigin.set(col.top, { x: cursorX, z: frontZ, depth: topDepth, zPitch: SLOT_PITCH });
-        let width = topWidth;
-        if (col.bottom) {
-          const bottomDepth = maxPositionOf(col.bottom) * SLOT_PITCH;
-          const bottomWidth = Math.max(subsOf(col.bottom).length, 1) * AISLE_PITCH;
-          cellOrigin.set(col.bottom, { x: cursorX, z: frontZ + topDepth + ROW_GAP, depth: bottomDepth, zPitch: SLOT_PITCH });
-          width = Math.max(topWidth, bottomWidth);
-        }
-        cursorX += width;
-      }
-    } else {
-      const width = Math.max(subsOf(col.top).length, subsOf(col.bottom).length, 1) * AISLE_PITCH;
-      cellOrigin.set(col.top, { x: cursorX, z: rowZ[0], depth: CELL_DEPTH, zPitch: SLOT_PITCH });
-      cellOrigin.set(col.bottom, { x: cursorX, z: rowZ[1], depth: CELL_DEPTH, zPitch: SLOT_PITCH });
-      cursorX += width;
-    }
+  const cellOrigin = new Map(); // cellule letter -> {x, z, width, depth, rotated}
+  Object.entries(SITE_PLAN).forEach(([letter, [left, top, right, bottom]]) => {
+    cellOrigin.set(letter, {
+      x: (933 - right) * SITE_SCALE + CELL_MARGIN,
+      z: (320 - bottom) * SITE_SCALE + CELL_MARGIN,
+      width: (right - left) * SITE_SCALE - 2 * CELL_MARGIN,
+      depth: (bottom - top) * SITE_SCALE - 2 * CELL_MARGIN,
+      rotated: letter === "N", // N's aisles run perpendicular to all others
+    });
   });
-
-  // X-extent of a cellule's footprint — normally its aisle count, but for a
-  // rotated cellule (N) that's the Z-extent instead, so use its position span.
-  function widthOf(letter) {
-    const origin = cellOrigin.get(letter);
-    if (origin && origin.rotated) return maxPositionOf(letter) * SLOT_PITCH;
-    return Math.max(subsOf(letter).length, 1) * AISLE_PITCH;
-  }
 
   const CELLULE_COLOR = {
     A: "#4f86c6", B: "#7fa96b", C: "#efc94c", D: "#ef8a76",
@@ -203,22 +122,29 @@
     N: "#ffd166", K: "#ef476f", M: "#06d6a0", L: "#118ab2",
   };
 
-  const alleeY = new Map(); // allee code -> {x, z, depth, zPitch, xPitch} origin (base of that aisle)
+  // An aisle has two facing racks: even positions on its left, odd on its
+  // right (as seen on the plan), so it is only maxPosition / 2 slots long.
+  const alleeY = new Map(); // allee code -> {x, z, slotPitch, rackOffset, rotated}
   blocks.forEach((subsSet, letter) => {
-    const origin = cellOrigin.get(letter);
-    if (!origin) return; // unexpected block letter outside the reference plan
-    subsOf(letter).forEach((s, idx) => {
-      if (origin.rotated) {
-        // aisle index spreads along Z instead of X; position moves the
-        // emplacement along X instead of Z (see the ownDepth/rotated branch).
-        alleeY.set(letter + s, { x: origin.x, z: origin.z + idx * AISLE_PITCH, zPitch: 0, xPitch: origin.posPitch });
-      } else {
-        alleeY.set(letter + s, { x: origin.x + idx * AISLE_PITCH, z: origin.z, depth: origin.depth, zPitch: origin.zPitch });
-      }
+    const cell = cellOrigin.get(letter);
+    if (!cell) return; // unexpected block letter outside the site plan
+    const subs = subsOf(letter);
+    const slots = Math.ceil(maxPositionOf(letter) / 2);
+    const aislePitch = (cell.rotated ? cell.depth : cell.width) / subs.length;
+    const length = cell.rotated ? cell.width : cell.depth - (FAR_RESERVE[letter] || 0);
+    const rackOffset = Math.min(aislePitch * 0.22, 1.5);
+    subs.forEach((sub, idx) => {
+      alleeY.set(letter + sub, {
+        x: cell.rotated ? cell.x : cell.x + cell.width - (idx + 0.5) * aislePitch, // A on the plan's left
+        z: cell.rotated ? cell.z + (idx + 0.5) * aislePitch : cell.z,
+        slotPitch: length / slots,
+        rackOffset,
+        rotated: cell.rotated,
+      });
     });
   });
   // special/junk locations with no allee -> put in a dedicated far corner
-  const JUNK_ORIGIN = { x: -8, z: -8, depth: CELL_DEPTH, zPitch: SLOT_PITCH };
+  const JUNK_ORIGIN = { x: -20, z: -20 };
 
   // ---------- 2b. RECEPTION/EXPEDITION DOCK LANES ("travées") ----------
   // These rows (area BJ-TRAVEXP/BJ-TRAVREC/AU-TRAVEXP/AU-TRAVREC) carry no
@@ -260,32 +186,33 @@
     lettersByNumber.get(num).add(m[2]);
   }
   const presentOnly = (nums) => nums.filter((n) => lettersByNumber.has(n));
-  const jNums = presentOnly(range(56, 70).reverse()); // 70 down to 56, at J's near edge
-  const iNums = presentOnly(range(45, 54).reverse()); // 54 down to 45, at I's near edge
+  const jNums = presentOnly(range(56, 70)); // 70 on the plan's left, 56 on its right, at J's near edge
+  const iNums = presentOnly(range(45, 54)); // 54 on the plan's left, 45 on its right, at I's near edge
   const eNums = presentOnly(range(1, 44)); // all at cellule E — confirmed by operator, not the plan
   const secondNums = presentOnly(range(71, 98).reverse()); // 98 down to 71, decreasing from M to K, at their near edge — confirmed by operator
   const specialNums = presentOnly(range(190, 198)); // sandwiched in F,G — confirmed by operator
 
-  // numbers -> cellule; lanes (letters, A first) sit side by side with no
-  // gap at all, including between one number's lane group and the next —
-  // the whole numbered sequence forms one continuous strip. edge: 'near'
-  // (I/J entrance side), 'far' (outward-facing dock wall), or 'sandwich'
-  // (just inside the cellule's own edge, between its picking racks and the
-  // strip).
-  const traveeLane = new Map(); // "number|letter" -> {x, letter (cellule), edge}
-  function placeTraveeGroup(numbers, cellules, edge, letterOrder) {
+  // numbers -> cellule; lanes sit side by side with no gap, including between
+  // one number and the next, laid out toward +x (right to left on the plan).
+  // edge: 'near' (bottom of the cellule on the plan), 'far' (its top), or
+  // 'sandwich' (just inside the top edge, beyond the picking racks).
+  const traveeLane = new Map(); // "number|letter" -> {x, width, letter (cellule), edge}
+  function placeTraveeGroup(numbers, cellules, edge, letterOrder, spans) {
     const perGroup = Math.ceil(numbers.length / cellules.length);
     cellules.forEach((celluleLetter, gi) => {
-      const origin = cellOrigin.get(celluleLetter);
+      const cell = cellOrigin.get(celluleLetter);
       const group = numbers.slice(gi * perGroup, (gi + 1) * perGroup);
-      if (!origin || !group.length) return;
-      let cursor = 0;
+      if (!cell || !group.length) return;
+      const span = spans && spans[celluleLetter]; // [start, length] the lanes must fit in
+      const count = group.reduce((n, num) => n + lettersByNumber.get(num).size, 0);
+      const width = span ? Math.min(TRAVEE_LANE_WIDTH, span[1] / count) : TRAVEE_LANE_WIDTH;
+      let cursor = span ? span[0] : cell.x;
       group.forEach((num) => {
         const laneLetters = Array.from(lettersByNumber.get(num)).sort();
         if (letterOrder === "desc") laneLetters.reverse();
         laneLetters.forEach((letter) => {
-          traveeLane.set(num + "|" + letter, { x: origin.x + cursor + TRAVEE_LANE_WIDTH / 2, letter: celluleLetter, edge });
-          cursor += TRAVEE_LANE_WIDTH;
+          traveeLane.set(num + "|" + letter, { x: cursor + width / 2, width, letter: celluleLetter, edge });
+          cursor += width;
         });
       });
     });
@@ -293,11 +220,15 @@
   placeTraveeGroup(jNums, ["J"], "near");
   placeTraveeGroup(iNums, ["I"], "near");
   placeTraveeGroup(eNums, ["E"], "far");
-  // M->K runs in decreasing number order, and the letters within each
-  // number follow the same decreasing direction (D before A), not A-first
-  // like the other groups — confirmed by the operator (e.g. BJ-R76D sits
-  // before BJ-R76A going from M to K).
-  placeTraveeGroup(secondNums, ["M", "K"], "near", "desc");
+  // M->K runs in decreasing number order, and the letters within each number
+  // follow the same direction (BJ-R76D comes before BJ-R76A going M to K).
+  // M's lanes must stay clear of N, which sits below M's right-hand part.
+  const mCell = cellOrigin.get("M"), nCell = cellOrigin.get("N"), kCell = cellOrigin.get("K");
+  const mStart = nCell.x + nCell.width + CELL_MARGIN;
+  placeTraveeGroup(secondNums, ["M", "K"], "near", "desc", {
+    M: [mStart, mCell.x + mCell.width - mStart],
+    K: [kCell.x, kCell.width],
+  });
   placeTraveeGroup(specialNums, ["F", "G"], "sandwich");
 
   const traveeXZ = new Map(); // emplacement code -> {x, z}
@@ -311,7 +242,7 @@
     if (lane.edge === "near") z = origin.z - TRAVEE_GAP - TRAVEE_LANE_DEPTH / 2;
     else if (lane.edge === "sandwich") z = origin.z + origin.depth - TRAVEE_SPECIAL_INSET - TRAVEE_LANE_DEPTH / 2;
     else z = origin.z + origin.depth + TRAVEE_GAP + TRAVEE_LANE_DEPTH / 2;
-    traveeXZ.set(emplacements[i], { x: lane.x, z });
+    traveeXZ.set(emplacements[i], { x: lane.x, z, width: lane.width });
   }
 
   // ---------- 3. COMPUTE PER-INSTANCE TRANSFORMS + COLORS ----------
@@ -344,22 +275,35 @@
     // math below and the details panel both stay consistent with what's drawn.
     if (trv) {
       lArr[i] = TRAVEE_LANE_DEPTH * 100;
-      wArr[i] = TRAVEE_LANE_WIDTH * 100;
+      wArr[i] = Math.round(trv.width * 100);
       hArr[i] = TRAVEE_LANE_HEIGHT * 100;
     }
-    const allee = alleeArr[i];
-    const origin = trv ? { x: trv.x, z: trv.z, zPitch: 0 } : allee && alleeY.has(allee) ? alleeY.get(allee) : JUNK_ORIGIN;
-    const x = origin.x + positionArr[i] * (origin.xPitch || 0); // non-zero only for rotated cellules (N)
-    const y = origin.z + positionArr[i] * origin.zPitch;
+    const aisle = trv ? null : alleeY.get(alleeArr[i]);
+    let x, y, along = 0;
+    if (trv) {
+      x = trv.x;
+      y = trv.z;
+    } else if (aisle) {
+      along = (Math.max(1, Math.ceil(positionArr[i] / 2)) - 0.5) * aisle.slotPitch;
+      const side = positionArr[i] % 2 ? -aisle.rackOffset : aisle.rackOffset;
+      x = aisle.rotated ? aisle.x + along : aisle.x + side;
+      y = aisle.rotated ? aisle.z + side : aisle.z + along;
+    } else {
+      x = JUNK_ORIGIN.x;
+      y = JUNK_ORIGIN.z + positionArr[i] * SLOT_PITCH;
+    }
     const z = niveauArr[i] * LEVEL_HEIGHT + hArr[i] / 200; // base + half height
 
     posX[i] = x;
     posY[i] = z; // three.js Y = up
     posZ[i] = y; // three.js Z = warehouse depth
 
-    dimX[i] = trv ? wArr[i] / 100 * 0.9 : Math.max(0.3, wArr[i] / 100);
+    const across = Math.max(0.3, wArr[i] / 100);
+    let deep = Math.max(0.3, lArr[i] / 100);
+    if (aisle) deep = Math.min(deep, aisle.slotPitch * 0.9); // never overlap the next slot
+    dimX[i] = trv ? wArr[i] / 100 * 0.9 : aisle && aisle.rotated ? deep : across;
     dimY[i] = Math.max(0.2, hArr[i] / 100);
-    dimZ[i] = trv ? lArr[i] / 100 * 0.95 : Math.max(0.3, lArr[i] / 100);
+    dimZ[i] = trv ? lArr[i] / 100 * 0.95 : aisle && aisle.rotated ? across : deep;
 
     const c = statutTraveeArr[i]
       ? TRAVEE_STATUT_COLOR[statutTraveeArr[i]] || STATUT_COLOR.X
@@ -384,20 +328,18 @@
   const centerZ = (minY + maxY) / 2;
   const spanDiag = Math.sqrt(Math.pow(maxX - minX, 2) + Math.pow(maxY - minY, 2));
 
-  scene.fog = new THREE.Fog(0x0e1420, spanDiag * 0.4, spanDiag * 2.2);
+  scene.fog = new THREE.Fog(0x0e1420, spanDiag * 1.2, spanDiag * 4);
 
-  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, spanDiag * 6);
-  camera.position.set(centerX - spanDiag * 0.45, spanDiag * 0.55, centerZ + spanDiag * 0.45);
+  const camera = new THREE.PerspectiveCamera(55, 1, 1, spanDiag * 12);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   canvasHost.appendChild(renderer.domElement);
 
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
-  controls.target.set(centerX, 0, centerZ);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.maxDistance = spanDiag * 3;
+  controls.maxDistance = spanDiag * 5;
   controls.minDistance = 2;
   controls.update();
 
@@ -540,14 +482,13 @@
 
   // large cellule letter, floating above each of the 10 zones
   cellOrigin.forEach((origin, letter) => {
-    const width = widthOf(letter);
-    const cx = origin.x + width / 2;
+    const cx = origin.x + origin.width / 2;
     const cz = origin.z + origin.depth / 2;
     const sprite = makeTextSprite(letter, {
       fontPx: 160,
       color: "#ffffff",
       bg: CELLULE_COLOR[letter] || "#546e7a",
-      worldHeight: 5,
+      worldHeight: 14,
     });
     sprite.position.set(cx, maxShelfTop + 6, cz);
     sprite.renderOrder = 2;
@@ -555,11 +496,9 @@
   });
 
   // smaller aisle code, floating above the near end of each aisle
-  alleeY.forEach((origin, code) => {
+  alleeY.forEach((aisle, code) => {
     const sprite = makeTextSprite(code, { fontPx: 90, color: "#ffe066", worldHeight: 1.5 });
-    const lx = origin.xPitch ? origin.x - 0.5 : origin.x + AISLE_PITCH / 2;
-    const lz = origin.xPitch ? origin.z + AISLE_PITCH / 2 : origin.z - 0.5;
-    sprite.position.set(lx, maxShelfTop + 1.2, lz);
+    sprite.position.set(aisle.rotated ? aisle.x - 0.5 : aisle.x, maxShelfTop + 1.2, aisle.rotated ? aisle.z : aisle.z - 0.5);
     sprite.renderOrder = 1;
     labelGroup.add(sprite);
   });
@@ -753,7 +692,7 @@
     const back = Math.max(spanZ * 0.55, 20);
     const side = Math.max(spanX, 10) + height * 0.6;
     controls.target.set(cx, 0, cz);
-    camera.position.set(cx - side, height, cz + back);
+    camera.position.set(cx, height, cz - back - side * 0.3);
     controls.update();
   }
   document.getElementById("allee-goto-btn").addEventListener("click", goToAllee);
@@ -840,8 +779,7 @@
 
   // ---------- 9. RESET VIEW ----------
   document.getElementById("reset-view").addEventListener("click", () => {
-    camera.position.set(centerX - spanDiag * 0.45, spanDiag * 0.55, centerZ + spanDiag * 0.45);
-    controls.target.set(centerX, 0, centerZ);
+    homeView();
     marker.visible = false;
     clearSelection();
     document.getElementById("details").style.display = "none";
@@ -853,12 +791,11 @@
       const letter = el.dataset.letter;
       const origin = cellOrigin.get(letter);
       if (!origin) return;
-      const width = widthOf(letter);
-      const cx = origin.x + width / 2;
+      const cx = origin.x + origin.width / 2;
       const cz = origin.z + origin.depth / 2;
-      const dist = Math.max(width, origin.depth) * 1.1 + 15;
+      const dist = Math.max(origin.width, origin.depth) * 1.1 + 15;
       controls.target.set(cx, 0, cz);
-      camera.position.set(cx - dist * 0.4, dist * 0.5, cz + dist * 0.4);
+      camera.position.set(cx, dist * 0.65, cz - dist * 0.5);
       marker.visible = false;
       clearSelection();
       document.getElementById("details").style.display = "none";
@@ -879,6 +816,20 @@
   }
   window.addEventListener("resize", resize);
   resize();
+
+  // Top-down-ish view of the whole site, oriented like the site plan, framed
+  // to fit the part of the window the side panel doesn't cover.
+  function homeView() {
+    const w = canvasHost.clientWidth || 1;
+    const panelShare = Math.min(330 / w, 0.4);
+    const halfTan = Math.tan((camera.fov * Math.PI) / 360) * camera.aspect;
+    const d = Math.max(((maxX - minX) / 2 / (halfTan * (1 - panelShare))) * 1.08, (maxY - minY) * 1.6);
+    const tx = centerX + d * halfTan * panelShare; // screen right is -x
+    controls.target.set(tx, 0, centerZ);
+    camera.position.set(tx, d * 0.87, centerZ - d * 0.5);
+    controls.update();
+  }
+  homeView();
 
   function animate() {
     requestAnimationFrame(animate);
