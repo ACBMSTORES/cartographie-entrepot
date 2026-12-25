@@ -720,32 +720,40 @@
   marker.visible = false;
   scene.add(marker);
 
-  // per cellule: empty / full / partial counts over its active locations
-  // (inactive ones can't be used), independent of the panel's filters
+  // per cellule, over its active locations (inactive ones can't be used) and
+  // independent of the panel's filters: empty / full / partial counts for
+  // storage (area ..-STOCK), and empty picking locations (area ..-PICK)
+  const emptyStats = () => ({ E: 0, F: 0, P: 0, emptyPick: 0 });
   const cellStats = new Map();
   for (let i = 0; i < N; i++) {
     if (!actifArr[i] || !alleeY.has(alleeArr[i])) continue;
     const letter = alleeArr[i][0];
-    if (!cellStats.has(letter)) cellStats.set(letter, { E: 0, F: 0, P: 0 });
+    if (!cellStats.has(letter)) cellStats.set(letter, emptyStats());
     const counts = cellStats.get(letter);
-    if (counts.hasOwnProperty(statutArr[i])) counts[statutArr[i]]++;
+    if (areaArr[i].endsWith("-PICK")) {
+      if (statutArr[i] === "E") counts.emptyPick++;
+    } else if (areaArr[i].endsWith("-STOCK") && counts.hasOwnProperty(statutArr[i])) {
+      counts[statutArr[i]]++;
+    }
   }
 
   // second window next to the details; none for dock lanes / unplaced rows
   function cellCard(i) {
     if (!alleeY.has(alleeArr[i])) return "";
     const letter = alleeArr[i][0];
-    const c = cellStats.get(letter) || { E: 0, F: 0, P: 0 };
+    const c = cellStats.get(letter) || emptyStats();
     const used = c.F + c.P;
     const total = used + c.E;
     const rate = total ? ((used / total) * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " %" : "-";
     return (
       '<div class="det-card"><div class="det-row"><b>Cellule ' + letter + "</b></div>" +
-      '<div class="det-row">Taux d\'occupation</div>' +
+      '<div class="det-row">Taux d\'occupation stockage</div>' +
       '<div class="det-rate">' + rate + "</div>" +
       '<div class="det-row">Vides: ' + c.E.toLocaleString("fr-FR") + "</div>" +
       '<div class="det-row">Pleins: ' + c.F.toLocaleString("fr-FR") + " &middot; Partiels: " + c.P.toLocaleString("fr-FR") + "</div>" +
-      '<div class="det-row">(Pleins + partiels) / total, emplacements actifs</div></div>'
+      '<div class="det-row">(Pleins + partiels) / total, emplacements actifs</div>' +
+      '<div class="det-row">Picking vides</div>' +
+      '<div class="det-rate">' + c.emptyPick.toLocaleString("fr-FR") + "</div></div>"
     );
   }
 
